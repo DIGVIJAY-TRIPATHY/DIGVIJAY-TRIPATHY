@@ -1,242 +1,96 @@
-name: 🐍 GitHub Snake — God Tier
+name: 🐍 GitHub Snake
 
 on:
   schedule:
-    - cron: "0 0 * * *"   # daily at midnight UTC
+    - cron: "17 */12 * * *" # twice a day, off the busy top of the hour
   workflow_dispatch:
-    inputs:
-      notify_slack:
-        description: "Send Slack notification on completion"
-        required: false
-        default: "false"
-        type: boolean
   push:
-    branches:
-      - main
-
-concurrency:
-  group: snake-${{ github.ref }}
-  cancel-in-progress: true   # never let two runs stomp each other
+    branches: [main]
+    paths: [".github/workflows/snake.yml"]
 
 permissions:
   contents: write
 
+concurrency:
+  group: snake
+  cancel-in-progress: true
+
 env:
-  DIST_DIR: dist
   OUTPUT_BRANCH: output
-  CACHE_KEY_PREFIX: snake-cache-v1
 
 jobs:
-  # ──────────────────────────────────────────────
-  # JOB 1 — check if regeneration is even needed
-  # ──────────────────────────────────────────────
-  preflight:
-    name: 🔍 Preflight Check
-    runs-on: ubuntu-latest
-    outputs:
-      should_run: ${{ steps.check.outputs.should_run }}
-      last_commit_sha: ${{ steps.check.outputs.last_commit_sha }}
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-
-      - name: Check if regeneration needed
-        id: check
-        run: |
-          echo "should_run=true" >> "$GITHUB_OUTPUT"
-          echo "✅ Always regenerating on every run."
-          echo "last_commit_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-
-  # ──────────────────────────────────────────────
-  # JOB 2 — generate all snake variants
-  # ──────────────────────────────────────────────
-  generate:
-    name: 🎨 Generate Snake Animations
-    needs: preflight
-    if: needs.preflight.outputs.should_run == 'true'
+  snake:
+    name: Generate and publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: light
-            label: "Light theme"
-          - variant: dark
-            label: "Dark theme"
-          - variant: ocean
-            label: "Ocean GIF"
-
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Cache previous dist
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.DIST_DIR }}
-          key: ${{ env.CACHE_KEY_PREFIX }}-${{ needs.preflight.outputs.last_commit_sha }}
-          restore-keys: |
-            ${{ env.CACHE_KEY_PREFIX }}-
-
-      - name: Generate — ${{ matrix.label }}
-        id: generate
+      - name: 🎨 Generate animations
         uses: Platane/snk@v3
         with:
           github_user_name: ${{ github.repository_owner }}
           outputs: |
-            ${{ matrix.variant == 'light'  && format('{0}/github-snake.svg', env.DIST_DIR) || '' }}
-            ${{ matrix.variant == 'dark'   && format('{0}/github-snake-dark.svg?palette=github-dark', env.DIST_DIR) || '' }}
-            ${{ matrix.variant == 'ocean'  && format('{0}/ocean.gif?color_snake=orange&color_dots=#bfd6f6,#8dbdff,#64a1f4,#4b91f1,#3c7dd9', env.DIST_DIR) || '' }}
+            dist/github-snake.svg?palette=github-light&color_snake=#6366f1
+            dist/github-snake-dark.svg?palette=github-dark&color_snake=#fbbf24
+            dist/ocean.gif?color_snake=orange&color_dots=#bfd6f6,#8dbdff,#64a1f4,#4b91f1,#3c7dd9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify output exists
+      - name: 🔍 Verify outputs
         run: |
-          echo "📂 Contents of $DIST_DIR:"
-          ls -lh "$DIST_DIR" || echo "(empty)"
-          VARIANT="${{ matrix.variant }}"
-          case "$VARIANT" in
-            light) FILE="$DIST_DIR/github-snake.svg" ;;
-            dark)  FILE="$DIST_DIR/github-snake-dark.svg" ;;
-            ocean) FILE="$DIST_DIR/ocean.gif" ;;
-          esac
-          if [[ ! -f "$FILE" ]]; then
-            echo "❌ Expected output not found: $FILE"
-            exit 1
-          fi
-          SIZE=$(du -sh "$FILE" | cut -f1)
-          echo "✅ $FILE ($SIZE)"
+          for file in github-snake.svg github-snake-dark.svg ocean.gif; do
+            if [[ ! -s "dist/$file" ]]; then
+              echo "::error::Missing or empty output: dist/$file"
+              exit 1
+            fi
+          done
+          ls -lh dist
 
-      - name: Upload artifact — ${{ matrix.variant }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: snake-${{ matrix.variant }}
-          path: ${{ env.DIST_DIR }}
-          retention-days: 7
-          if-no-files-found: error
-
-  # ──────────────────────────────────────────────
-  # JOB 3 — merge all variants and deploy
-  # ──────────────────────────────────────────────
-  deploy:
-    name: 🚀 Deploy to Output Branch
-    needs: [preflight, generate]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Download all snake artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: snake-*
-          path: ${{ env.DIST_DIR }}
-          merge-multiple: true
-
-      - name: Show merged dist contents
+      - name: 🚀 Publish to output branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "📦 Final dist:"
-          ls -lh "$DIST_DIR"
+          # snk runs in Docker, so dist/ is root-owned. Publish from a clean copy.
+          publish="$(mktemp -d)"
+          cp dist/* "$publish/"
+          cd "$publish"
 
-      - name: Generate README for output branch
-        run: |
-          SHA="${{ needs.preflight.outputs.last_commit_sha }}"
-          DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
-          cat > "$DIST_DIR/README.md" << EOF
+          cat > README.md <<EOF
           # 🐍 Snake Animations
 
-          Auto-generated from [${{ github.repository }}](https://github.com/${{ github.repository }})
-          Last updated: **$DATE** (commit \`$SHA\`)
+          Last updated: **$(date -u +'%Y-%m-%d %H:%M UTC')**
 
-          | Variant | Preview |
-          |---------|---------|
-          | Light | ![Light](./github-snake.svg) |
-          | Dark | ![Dark](./github-snake-dark.svg) |
-          | Ocean | ![Ocean](./ocean.gif) |
-
-          ## Usage
-
-          \`\`\`markdown
-          <!-- Light -->
-          ![Snake](https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ github.event.repository.name }}/output/github-snake.svg)
-
-          <!-- Dark (use with GitHub's picture element) -->
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ github.event.repository.name }}/output/github-snake-dark.svg" />
-            <img src="https://raw.githubusercontent.com/${{ github.repository_owner }}/${{ github.event.repository.name }}/output/github-snake.svg" />
-          </picture>
-          \`\`\`
+          | Light | Dark | Ocean |
+          |-------|------|-------|
+          | ![Light](./github-snake.svg) | ![Dark](./github-snake-dark.svg) | ![Ocean](./ocean.gif) |
           EOF
 
-      - name: Deploy to output branch
-        uses: peaceiris/actions-gh-pages@v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./${{ env.DIST_DIR }}
-          publish_branch: ${{ env.OUTPUT_BRANCH }}
-          commit_message: "chore: update snake animation [skip ci] @ ${{ needs.preflight.outputs.last_commit_sha }}"
-          user_name: "github-actions[bot]"
-          user_email: "github-actions[bot]@users.noreply.github.com"
-          keep_files: false
+          git init -q -b "$OUTPUT_BRANCH"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -qm "chore: update snake animation [skip ci]"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$OUTPUT_BRANCH"
 
-  # ──────────────────────────────────────────────
-  # JOB 4 — summary + optional Slack notification
-  # ──────────────────────────────────────────────
-  notify:
-    name: 📣 Summary & Notify
-    needs: [preflight, generate, deploy]
-    runs-on: ubuntu-latest
-    if: always()
-
-    steps:
-      - name: Write job summary
+      - name: 📣 Summary
+        if: always()
+        env:
+          STATUS: ${{ job.status }}
         run: |
-          PREFLIGHT="${{ needs.preflight.result }}"
-          GENERATE="${{ needs.generate.result }}"
-          DEPLOY="${{ needs.deploy.result }}"
-          SKIPPED="${{ needs.preflight.outputs.should_run }}"
-          SHA="${{ needs.preflight.outputs.last_commit_sha }}"
-          DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
-
-          echo "## 🐍 Snake Animation Run — $DATE" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Job | Status |" >> "$GITHUB_STEP_SUMMARY"
-          echo "|-----|--------|" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Preflight | $PREFLIGHT |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Generate  | $GENERATE |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Deploy    | $DEPLOY |" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-
-          if [[ "$SKIPPED" == "false" ]]; then
-            echo "⏭️ Skipped — no new contributions detected today." >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "$DEPLOY" == "success" ]]; then
-            echo "✅ All variants deployed to the \`output\` branch." >> "$GITHUB_STEP_SUMMARY"
-            echo "" >> "$GITHUB_STEP_SUMMARY"
-            echo "**Commit:** \`$SHA\`" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "❌ One or more jobs failed. Check the logs above." >> "$GITHUB_STEP_SUMMARY"
+          echo "## 🐍 Snake run: $STATUS" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$STATUS" == "success" ]]; then
+            echo "![Snake](https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${OUTPUT_BRANCH}/github-snake-dark.svg)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Slack notification (optional)
-        if: github.event.inputs.notify_slack == 'true'
-        uses: slackapi/slack-github-action@v1.26.0
-        with:
-          payload: |
-            {
-              "text": "${{ needs.deploy.result == 'success' && '✅' || '❌' }} Snake animation ${{ needs.deploy.result }} for *${{ github.repository }}*",
-              "blocks": [
-                {
-                  "type": "section",
-                  "text": {
-                    "type": "mrkdwn",
-                    "text": "*${{ needs.deploy.result == 'success' && '✅' || '❌' }} GitHub Snake — ${{ needs.deploy.result }}*\nRepo: `${{ github.repository }}` | Commit: `${{ needs.preflight.outputs.last_commit_sha }}`"
-                  }
-                }
-              ]
-            }
+      - name: 🔔 Slack alert on failure (optional)
+        if: failure()
         env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
-          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
+          WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [[ -z "$WEBHOOK" ]]; then
+            echo "No SLACK_WEBHOOK_URL secret set, skipping."
+            exit 0
+          fi
+          curl -fsS -X POST -H 'Content-type: application/json' \
+            --data "{\"text\":\"❌ Snake workflow failed: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}\"}" \
+            "$WEBHOOK"
