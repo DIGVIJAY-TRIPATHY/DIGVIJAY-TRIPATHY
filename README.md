@@ -63,7 +63,7 @@ const DIGVIJAY = {
 
 ## 🛠️ Tech Stack
 
-# 🛰 Engineering Mindset
+### 🛰 Engineering Mindset
 
 ```mermaid
 mindmap
@@ -196,12 +196,12 @@ mindmap
 src="https://capsule-render.vercel.app/api?type=slice&color=0:0F172A,100:6366F1&height=170&section=header&text=Full-Stack%20%2B%20AI%20Builder%20⚡&fontSize=34&fontColor=ffffff&animation=twinkling&desc=Clean%20Code%20%7C%20Modern%20UI%20%7C%20Scalable%20Apps&descAlignY=72" 
 width="100%"/>
 
-## </div>
+</div>
 
 ## 📊 GitHub Analytics
 
 <div align="center">
-  <img width="48%" src="https://github-readme-streak-stats.herokuapp.com/?user=DIGVIJAY-TRIPATHY&theme=tokyonight&hide_border=true" alt="GitHub Streak"/>
+  <img width="48%" src="https://streak-stats.demolab.com/?user=DIGVIJAY-TRIPATHY&theme=tokyonight&hide_border=true" alt="GitHub Streak"/>
 </div>
 
 <div align="center">
@@ -217,8 +217,6 @@ width="100%"/>
 <div align="center">
   <img src="https://github-profile-trophy.vercel.app/?username=DIGVIJAY-TRIPATHY&theme=onedark&no-frame=true&margin-w=15&row=1&column=6" alt="Trophies"/>
 </div> -->
-
----
 
 <div align="center">
 <a href="mailto:tripathydigvijay7377@gmail.com">
